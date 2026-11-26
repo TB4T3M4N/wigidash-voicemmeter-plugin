@@ -22,6 +22,8 @@ namespace VoicemeeterMuteWidget
         private bool _disposed;
         private VisualState? _lastDrawnState;
         private string _lastDrawnLabel;
+        private volatile RenderTheme _theme = RenderTheme.BuiltIn;
+        private bool _themeSubscribed;
 
         public MuteWidgetInstance(MuteWidgetServer parent, WidgetSize widgetSize, Guid instanceGuid)
         {
@@ -30,6 +32,14 @@ namespace VoicemeeterMuteWidget
             Guid = instanceGuid;
 
             _settings = LoadSettings();
+            _theme = RenderTheme.FromSettings(_settings, _parent.WidgetManager);
+
+            // Same pattern as ClockWidget / PictureWidget: redraw when the Manager's global theme changes.
+            if (_parent.WidgetManager != null)
+            {
+                _parent.WidgetManager.GlobalThemeUpdated += OnGlobalThemeUpdated;
+                _themeSubscribed = true;
+            }
 
             _client = VoicemeeterClient.Acquire();
             _watchedKey = _settings.Target;
@@ -80,6 +90,12 @@ namespace VoicemeeterMuteWidget
                 _client = null;
             }
 
+            if (_themeSubscribed && _parent.WidgetManager != null)
+            {
+                try { _parent.WidgetManager.GlobalThemeUpdated -= OnGlobalThemeUpdated; } catch { }
+                _themeSubscribed = false;
+            }
+
             if (client != null)
             {
                 client.StateChanged -= OnClientStateChanged;
@@ -111,6 +127,7 @@ namespace VoicemeeterMuteWidget
                 _watchedKey = newKey;
                 client = _client;
             }
+            _theme = RenderTheme.FromSettings(newSettings, _parent.WidgetManager);
 
             if (client != null && !oldKey.Equals(newKey))
             {
@@ -154,6 +171,17 @@ namespace VoicemeeterMuteWidget
                 s.Label = label ?? "";
             if (mgr.LoadSetting(this, WidgetSettings.KeyButtonOnMeansMuted, out string onMuted) && bool.TryParse(onMuted, out bool b))
                 s.ButtonOnMeansMuted = b;
+
+            // "Use global theme" is on by default (the user asked for it). Note: the official samples
+            // use IWidgetManager.PreferGlobalTheme as the default instead.
+            if (mgr.LoadSetting(this, WidgetSettings.KeyUseGlobalTheme, out string useGlobal) && bool.TryParse(useGlobal, out bool g))
+                s.UseGlobalTheme = g;
+            if (mgr.LoadSetting(this, WidgetSettings.KeyUserBackColor, out string back) && TryParseColor(back, out Color bc))
+                s.UserBackColor = bc;
+            if (mgr.LoadSetting(this, WidgetSettings.KeyUserForeColor, out string fore) && TryParseColor(fore, out Color fc))
+                s.UserForeColor = fc;
+            if (mgr.LoadSetting(this, WidgetSettings.KeyUserFontName, out string font) && !string.IsNullOrWhiteSpace(font))
+                s.UserFontName = font;
             return s;
         }
 
@@ -166,6 +194,37 @@ namespace VoicemeeterMuteWidget
             mgr.StoreSetting(this, WidgetSettings.KeyButtonIndex, s.MacroButtonIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
             mgr.StoreSetting(this, WidgetSettings.KeyLabel, s.Label ?? "");
             mgr.StoreSetting(this, WidgetSettings.KeyButtonOnMeansMuted, s.ButtonOnMeansMuted.ToString());
+            mgr.StoreSetting(this, WidgetSettings.KeyUseGlobalTheme, s.UseGlobalTheme.ToString());
+            mgr.StoreSetting(this, WidgetSettings.KeyUserBackColor, ColorTranslator.ToHtml(s.UserBackColor));
+            mgr.StoreSetting(this, WidgetSettings.KeyUserForeColor, ColorTranslator.ToHtml(s.UserForeColor));
+            mgr.StoreSetting(this, WidgetSettings.KeyUserFontName, s.UserFontName ?? "");
+        }
+
+        private static bool TryParseColor(string html, out Color color)
+        {
+            color = Color.Empty;
+            if (string.IsNullOrWhiteSpace(html)) return false;
+            try
+            {
+                color = ColorTranslator.FromHtml(html);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private void OnGlobalThemeUpdated()
+        {
+            WidgetSettings s;
+            lock (_settingsGate)
+            {
+                if (_disposed) return;
+                s = _settings;
+            }
+            _theme = RenderTheme.FromSettings(s, _parent.WidgetManager);
+            Redraw(force: true);
         }
 
         // ---- Drawing ----
@@ -214,7 +273,7 @@ namespace VoicemeeterMuteWidget
                 if (!force && _lastDrawnState == state && _lastDrawnLabel == label) return;
 
                 Size size = WidgetSize.ToSize();
-                using (Bitmap bmp = MuteRenderer.Render(size, state, label))
+                using (Bitmap bmp = MuteRenderer.Render(size, state, label, _theme))
                 {
                     var e = new WidgetUpdatedEventArgs
                     {

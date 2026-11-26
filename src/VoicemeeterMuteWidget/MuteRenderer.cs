@@ -15,20 +15,31 @@ namespace VoicemeeterMuteWidget
         Waiting      // grey: connected, first value not read yet
     }
 
-    /// <summary>Draws the widget bitmap with GDI+. No Voicemeeter calls here.</summary>
+    /// <summary>
+    /// Draws the widget bitmap with GDI+. No Voicemeeter calls here.
+    ///
+    /// Color rules:
+    ///  - Background, label text and fonts come from the <see cref="RenderTheme"/>
+    ///    (the WigiDash global theme by default).
+    ///  - The state accent (mic glyph, ring, status word, light background tint) is fixed:
+    ///    green = live, red = muted. The WigiDash theme has no "accent" member, and a theme
+    ///    color could be red or green itself, so fixed accents keep the state readable with
+    ///    any theme.
+    ///  - "Not running" uses a neutral grey made from the theme (50 % foreground over
+    ///    background), so it always has contrast with the theme background.
+    /// </summary>
     internal static class MuteRenderer
     {
-        private static readonly Color Background = Color.FromArgb(28, 28, 28);
-        private static readonly Color LiveColor = Color.FromArgb(46, 204, 113);
-        private static readonly Color LiveBack = Color.FromArgb(14, 48, 28);
-        private static readonly Color MutedColor = Color.FromArgb(231, 60, 50);
-        private static readonly Color MutedBack = Color.FromArgb(60, 16, 14);
-        private static readonly Color GreyColor = Color.FromArgb(130, 130, 130);
-        private static readonly Color GreyBack = Color.FromArgb(40, 40, 40);
-        private static readonly Color TextColor = Color.FromArgb(235, 235, 235);
+        public static readonly Color LiveColor = Color.FromArgb(46, 204, 113);
+        public static readonly Color MutedColor = Color.FromArgb(231, 60, 50);
+        private const float StateTint = 0.16f; // how much of the accent goes into the background
 
         public static Bitmap Render(Size size, VisualState state, string label)
+            => Render(size, state, label, RenderTheme.BuiltIn);
+
+        public static Bitmap Render(Size size, VisualState state, string label, RenderTheme theme)
         {
+            theme ??= RenderTheme.BuiltIn;
             int w = Math.Max(1, size.Width);
             int h = Math.Max(1, size.Height);
             var bmp = new Bitmap(w, h);
@@ -37,17 +48,21 @@ namespace VoicemeeterMuteWidget
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-                g.Clear(Background);
+                g.Clear(theme.BackColor);
 
-                GetColors(state, out Color fg, out Color back);
+                Color accent = AccentColor(state, theme);
+                Color back = (state == VisualState.Live || state == VisualState.Muted)
+                    ? Blend(theme.BackColor, accent, StateTint)
+                    : theme.BackColor;
                 string status = StatusText(state);
 
-                // Card with a colored border.
+                // Card with an accent ring. Corner radius from the theme.
                 float border = Math.Max(3f, Math.Min(w, h) * 0.035f);
                 RectangleF card = new RectangleF(border / 2f, border / 2f, w - border, h - border);
-                using (GraphicsPath path = RoundedRect(card, Math.Min(w, h) * 0.10f))
+                float radius = Math.Min(theme.CornerRadius, Math.Min(w, h) / 2f);
+                using (GraphicsPath path = RoundedRect(card, radius))
                 using (var backBrush = new SolidBrush(back))
-                using (var borderPen = new Pen(fg, border))
+                using (var borderPen = new Pen(accent, border))
                 {
                     g.FillPath(backBrush, path);
                     g.DrawPath(borderPen, path);
@@ -56,7 +71,7 @@ namespace VoicemeeterMuteWidget
                 // Text area at the bottom: label line + status line.
                 float textBlock = h * 0.34f;
                 RectangleF iconArea = new RectangleF(0, h * 0.06f, w, h - textBlock - h * 0.06f);
-                DrawMic(g, iconArea, fg, back, state);
+                DrawMic(g, iconArea, accent, back, state);
 
                 float labelSize = Math.Max(8f, Math.Min(h * 0.11f, w * 0.10f));
                 float statusSize = Math.Max(7f, labelSize * 0.80f);
@@ -70,10 +85,10 @@ namespace VoicemeeterMuteWidget
                            Trimming = StringTrimming.EllipsisCharacter,
                            FormatFlags = StringFormatFlags.NoWrap
                        })
-                using (var labelFont = new Font("Segoe UI", labelSize, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var statusFont = new Font("Segoe UI", statusSize, FontStyle.Bold, GraphicsUnit.Pixel))
-                using (var textBrush = new SolidBrush(TextColor))
-                using (var statusBrush = new SolidBrush(fg))
+                using (Font labelFont = CreateFont(theme.LabelFontName, labelSize))
+                using (Font statusFont = CreateFont(theme.StatusFontName, statusSize))
+                using (var textBrush = new SolidBrush(theme.ForeColor))
+                using (var statusBrush = new SolidBrush(accent))
                 {
                     float top = h - textBlock;
                     float pad = border * 2f;
@@ -100,14 +115,52 @@ namespace VoicemeeterMuteWidget
             }
         }
 
-        private static void GetColors(VisualState state, out Color fg, out Color back)
+        private static Color AccentColor(VisualState state, RenderTheme theme)
         {
             switch (state)
             {
-                case VisualState.Live: fg = LiveColor; back = LiveBack; break;
-                case VisualState.Muted: fg = MutedColor; back = MutedBack; break;
-                default: fg = GreyColor; back = GreyBack; break;
+                case VisualState.Live: return LiveColor;
+                case VisualState.Muted: return MutedColor;
+                default: return Blend(theme.BackColor, theme.ForeColor, 0.5f); // neutral grey from the theme
             }
+        }
+
+        /// <summary>a + (b - a) * t, per channel.</summary>
+        internal static Color Blend(Color a, Color b, float t)
+        {
+            t = Math.Max(0f, Math.Min(1f, t));
+            return Color.FromArgb(
+                (int)Math.Round(a.R + (b.R - a.R) * t),
+                (int)Math.Round(a.G + (b.G - a.G) * t),
+                (int)Math.Round(a.B + (b.B - a.B) * t));
+        }
+
+        /// <summary>
+        /// Font from a family name, with our own pixel size (as ClockWidget does with the theme
+        /// font family). Bold if the family has it. Falls back to Segoe UI, then to the default font.
+        /// </summary>
+        internal static Font CreateFont(string familyName, float pixelSize)
+        {
+            foreach (string name in new[] { familyName, RenderTheme.BuiltInFontName })
+            {
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                try
+                {
+                    FontStyle style;
+                    using (var family = new FontFamily(name)) // throws ArgumentException if not installed
+                    {
+                        style = family.IsStyleAvailable(FontStyle.Bold) ? FontStyle.Bold
+                            : family.IsStyleAvailable(FontStyle.Regular) ? FontStyle.Regular
+                            : FontStyle.Italic;
+                    }
+                    return new Font(name, pixelSize, style, GraphicsUnit.Pixel);
+                }
+                catch (ArgumentException)
+                {
+                    // Font family not installed: try the next one.
+                }
+            }
+            return new Font(FontFamily.GenericSansSerif, pixelSize, FontStyle.Regular, GraphicsUnit.Pixel);
         }
 
         /// <summary>Microphone glyph: capsule, holder arc, stem and base. Muted adds a slash.</summary>

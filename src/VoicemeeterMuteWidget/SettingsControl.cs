@@ -1,4 +1,6 @@
 using System;
+using System.Drawing;
+using WigiDashWidgetFramework;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -23,6 +25,13 @@ namespace VoicemeeterMuteWidget
         private readonly ComboBox _buttonCombo;
         private readonly CheckBox _onMeansMuted;
         private readonly TextBox _labelBox;
+        private readonly CheckBox _useGlobalTheme;
+        private readonly Button _backColorButton;
+        private readonly Button _foreColorButton;
+        private readonly Button _fontButton;
+        private System.Drawing.Color _userBackColor;
+        private System.Drawing.Color _userForeColor;
+        private string _userFontName;
         private readonly TextBlock _statusText;
         private readonly StackPanel _stripPanel;
         private readonly StackPanel _buttonPanel;
@@ -78,6 +87,26 @@ namespace VoicemeeterMuteWidget
             _labelBox = new TextBox { HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 12) };
             root.Children.Add(_labelBox);
 
+            // Appearance (same pattern as ClockWidget: "Use global theme" + color and font pickers
+            // that use IWidgetManager.RequestColorSelection / RequestFontSelection)
+            root.Children.Add(SubHeader("Appearance"));
+            _useGlobalTheme = new CheckBox { Content = "Use global theme", Margin = new Thickness(0, 2, 0, 6) };
+            root.Children.Add(_useGlobalTheme);
+            _backColorButton = PickerButton();
+            _foreColorButton = PickerButton();
+            _fontButton = PickerButton();
+            root.Children.Add(PickerRow("Background", _backColorButton));
+            root.Children.Add(PickerRow("Text color", _foreColorButton));
+            root.Children.Add(PickerRow("Font", _fontButton));
+            root.Children.Add(new TextBlock
+            {
+                Text = "Green (live), red (muted) and grey (not running) always stay the same, so the state is clear with any theme.",
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 12),
+                Opacity = 0.7,
+                FontSize = 10
+            });
+
             // Status
             root.Children.Add(SubHeader("Status"));
             _statusText = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -93,6 +122,11 @@ namespace VoicemeeterMuteWidget
             _buttonCombo.SelectedIndex = s.MacroButtonIndex;
             _onMeansMuted.IsChecked = s.ButtonOnMeansMuted;
             _labelBox.Text = s.Label ?? "";
+            _useGlobalTheme.IsChecked = s.UseGlobalTheme;
+            _userBackColor = s.UserBackColor;
+            _userForeColor = s.UserForeColor;
+            _userFontName = s.UserFontName;
+            UpdateAppearanceButtons();
             UpdateModeVisibility();
             UpdateStatus();
             _loading = false;
@@ -104,6 +138,10 @@ namespace VoicemeeterMuteWidget
             _buttonCombo.SelectionChanged += (o, e) => OnChanged();
             _onMeansMuted.Click += (o, e) => OnChanged();
             _labelBox.TextChanged += (o, e) => OnChanged();
+            _useGlobalTheme.Click += (o, e) => { UpdateAppearanceButtons(); OnChanged(); };
+            _backColorButton.Click += (o, e) => PickColor(ref _userBackColor);
+            _foreColorButton.Click += (o, e) => PickColor(ref _userForeColor);
+            _fontButton.Click += (o, e) => PickFont();
 
             _instance.ConnectionChanged += OnConnectionChanged;
             Unloaded += (o, e) => _instance.ConnectionChanged -= OnConnectionChanged;
@@ -118,10 +156,70 @@ namespace VoicemeeterMuteWidget
                 StripIndex = Math.Max(0, _stripCombo.SelectedIndex),
                 MacroButtonIndex = Math.Max(0, _buttonCombo.SelectedIndex),
                 ButtonOnMeansMuted = _onMeansMuted.IsChecked == true,
-                Label = _labelBox.Text ?? ""
+                Label = _labelBox.Text ?? "",
+                UseGlobalTheme = _useGlobalTheme.IsChecked == true,
+                UserBackColor = _userBackColor,
+                UserForeColor = _userForeColor,
+                UserFontName = _userFontName
             };
             UpdateModeVisibility();
             _instance.ApplySettings(s);
+        }
+
+        private IWidgetManager Manager => _instance.WidgetObject?.WidgetManager;
+
+        private void PickColor(ref System.Drawing.Color target)
+        {
+            IWidgetManager mgr = Manager;
+            if (mgr == null) return;
+            target = mgr.RequestColorSelection(target);
+            UpdateAppearanceButtons();
+            OnChanged();
+        }
+
+        private void PickFont()
+        {
+            IWidgetManager mgr = Manager;
+            if (mgr == null) return;
+            using (var current = MuteRenderer.CreateFont(_userFontName, 16f))
+            {
+                Font selected = mgr.RequestFontSelection(current);
+                string name = selected?.FontFamily?.Name;
+                if (!string.IsNullOrWhiteSpace(name)) _userFontName = name;
+                if (selected != null && !ReferenceEquals(selected, current)) selected.Dispose();
+            }
+            UpdateAppearanceButtons();
+            OnChanged();
+        }
+
+        private void UpdateAppearanceButtons()
+        {
+            bool custom = _useGlobalTheme.IsChecked != true;
+            _backColorButton.IsEnabled = custom;
+            _foreColorButton.IsEnabled = custom;
+            _fontButton.IsEnabled = custom;
+            _backColorButton.Content = ColorTranslator.ToHtml(_userBackColor);
+            _foreColorButton.Content = ColorTranslator.ToHtml(_userForeColor);
+            _fontButton.Content = _userFontName;
+        }
+
+        private static Button PickerButton() => new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(6, 1, 6, 1)
+        };
+
+        private static Grid PickerRow(string text, Button button)
+        {
+            var grid = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var label = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(label, 0);
+            Grid.SetColumn(button, 1);
+            grid.Children.Add(label);
+            grid.Children.Add(button);
+            return grid;
         }
 
         private void UpdateModeVisibility()
