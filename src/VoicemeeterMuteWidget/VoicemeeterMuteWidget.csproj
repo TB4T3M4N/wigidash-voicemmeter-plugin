@@ -1,0 +1,81 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    WigiDash widget: Voicemeeter Mute.
+    Target: .NET Framework 4.7.2 (same as the official WigiDash widget samples).
+
+    The WigiDash framework DLL is NOT part of this repository. It is referenced
+    from the WigiDash Manager install folder. Override the path if needed:
+      msbuild -p:WigiDashFrameworkPath="D:\Apps\WigiDash Manager\WigiDashWidgetFramework.dll"
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <OutputType>Library</OutputType>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <RootNamespace>VoicemeeterMuteWidget</RootNamespace>
+
+    <!--
+      WigiDash widgets use a GUID as the assembly name. The widget reports the
+      same GUID from IWidgetBase.Guid (see MuteWidgetServer.cs). Do not change it
+      after you install the widget, or WigiDash Manager sees a different widget.
+    -->
+    <AssemblyName>BFF3764E-4CD4-4595-A7EE-B46F7E3EA984</AssemblyName>
+
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>Voicemeeter Mute Widget for WigiDash</Product>
+    <AssemblyTitle>Voicemeeter Mute Widget</AssemblyTitle>
+    <Company>Tyler Bateman</Company>
+    <Copyright>Copyright (c) 2026 Tyler Bateman</Copyright>
+
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <Deterministic>true</Deterministic>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+  <!-- Paths. Each one can be overridden on the command line or in Directory.Build.props. -->
+  <PropertyGroup>
+    <WigiDashManagerDir Condition="'$(WigiDashManagerDir)' == ''">C:\Program Files (x86)\G.SKILL\WigiDash Manager</WigiDashManagerDir>
+    <WigiDashFrameworkPath Condition="'$(WigiDashFrameworkPath)' == ''">$(WigiDashManagerDir)\WigiDashWidgetFramework.dll</WigiDashFrameworkPath>
+    <WigiDashWidgetsDir Condition="'$(WigiDashWidgetsDir)' == ''">$(APPDATA)\G.SKILL\WigiDashManager\Widgets</WigiDashWidgetsDir>
+    <!-- Set to true to copy the build output into the WigiDash widgets folder after each build. -->
+    <InstallWidget Condition="'$(InstallWidget)' == ''">false</InstallWidget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Lets the project build without the .NET Framework 4.7.2 targeting pack installed. -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- WPF assemblies for the settings panel (built in code, no XAML). -->
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+
+    <!-- WigiDash widget framework. Private=false: do not copy it to the output. WigiDash Manager loads its own copy. -->
+    <Reference Include="WigiDashWidgetFramework">
+      <HintPath>$(WigiDashFrameworkPath)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="CheckWigiDashFramework" BeforeTargets="ResolveAssemblyReferences" Condition="!Exists('$(WigiDashFrameworkPath)')">
+    <Error Text="WigiDashWidgetFramework.dll was not found at '$(WigiDashFrameworkPath)'. Install WigiDash Manager, or set the MSBuild property WigiDashFrameworkPath to the full path of WigiDashWidgetFramework.dll." />
+  </Target>
+
+  <!-- Optional: copy the widget into %AppData%\G.SKILL\WigiDashManager\Widgets\<AssemblyName>\ after build. Close WigiDash Manager first. -->
+  <Target Name="InstallWigiDashWidget" AfterTargets="Build" Condition="'$(InstallWidget)' == 'true' And '$(OS)' == 'Windows_NT'">
+    <ItemGroup>
+      <_WidgetOutputFiles Include="$(OutDir)**\*.*" Exclude="$(OutDir)**\WigiDashWidgetFramework.*" />
+    </ItemGroup>
+    <RemoveDir Directories="$(WigiDashWidgetsDir)\$(AssemblyName)" />
+    <Copy SourceFiles="@(_WidgetOutputFiles)" DestinationFiles="@(_WidgetOutputFiles->'$(WigiDashWidgetsDir)\$(AssemblyName)\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Message Importance="high" Text="Widget installed to $(WigiDashWidgetsDir)\$(AssemblyName)\ . Restart WigiDash Manager." />
+  </Target>
+
+</Project>
